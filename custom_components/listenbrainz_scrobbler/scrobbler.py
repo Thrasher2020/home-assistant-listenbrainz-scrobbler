@@ -21,6 +21,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_CHECK_ENTITIES,
     CONF_NOW_PLAYING,
     CONF_PLAYERS,
     CONF_RADIO_MIN_SECONDS,
@@ -49,6 +50,14 @@ from .helpers import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Required state for each supported condition domain. A condition passes only
+# when its entity is in this state.
+_CONDITION_STATES: dict[str, str] = {
+    "person": "home",
+    "switch": "on",
+    "input_boolean": "on",
+}
 
 
 @dataclass
@@ -86,6 +95,9 @@ class ListenBrainzScrobbler:
         self._submit_url = build_submit_url(config[CONF_URL])
         self._token = config[CONF_TOKEN]
         self._players: list[str] = list(config.get(CONF_PLAYERS) or [])
+        self._check_entities: list[str] = list(
+            config.get(CONF_CHECK_ENTITIES) or []
+        )
         self._scrobble_percent = float(
             config.get(CONF_SCROBBLE_PERCENT, DEFAULT_SCROBBLE_PERCENT)
         )
@@ -99,14 +111,15 @@ class ListenBrainzScrobbler:
 
     @callback
     def async_start(self) -> None:
-        """Start watching the configured players."""
+        """Start watching the configured players and condition entities."""
         if not self._players:
             _LOGGER.warning("No media players configured; nothing will be scrobbled")
             return
 
+        watched = list(dict.fromkeys([*self._players, *self._check_entities]))
         self._unsubscribers.append(
             async_track_state_change_event(
-                self.hass, self._players, self._handle_state_event
+                self.hass, watched, self._handle_state_event
             )
         )
         self._unsubscribers.append(
@@ -123,18 +136,49 @@ class ListenBrainzScrobbler:
         self._unsubscribers.clear()
         self._tracks.clear()
 
+    # --- scrobbling conditions ------------------------------------------
+
+    def _conditions_met(self) -> bool:
+        """Return True only when every configured condition entity passes."""
+        for entity_id in self._check_entities:
+            state = self.hass.states.get(entity_id)
+            if state is None:
+                _LOGGER.debug("Condition %s has no state; blocking", entity_id)
+                return False
+
+            domain = entity_id.partition(".")[0]
+            required = _CONDITION_STATES.get(domain)
+            if required is None:
+                _LOGGER.warning("Unsupported condition entity %s; blocking", entity_id)
+                return False
+
+            if state.state != required:
+                _LOGGER.debug(
+                    "Condition %s is %s (needs %s); blocking",
+                    entity_id,
+                    state.state,
+                    required,
+                )
+                return False
+        return True
+
     # --- event handling -------------------------------------------------
 
     @callback
     def _handle_state_event(self, event: Event) -> None:
-        """React to a player changing track, play state, or metadata."""
+        """React to player changes and to changes in scrobbling conditions."""
         entity_id: str = event.data["entity_id"]
         new_state: State | None = event.data.get("new_state")
+        old_state: State | None = event.data.get("old_state")
+
+        if entity_id in self._check_entities:
+            self._handle_condition_event(old_state, new_state)
+            return
+
         if new_state is None:
             self._tracks.pop(entity_id, None)
             return
 
-        old_state: State | None = event.data.get("old_state")
         if (
             old_state is not None
             and old_state.state == new_state.state
@@ -143,6 +187,32 @@ class ListenBrainzScrobbler:
             return
 
         self.hass.async_create_task(self._async_evaluate(entity_id, new_state))
+
+    @callback
+    def _handle_condition_event(
+        self, old_state: State | None, new_state: State | None
+    ) -> None:
+        """Clear or resume tracking when a condition entity changes."""
+        if (
+            old_state is not None
+            and new_state is not None
+            and old_state.state == new_state.state
+        ):
+            return
+
+        if not self._conditions_met():
+            # Forget pending plays so nothing accrued while blocked is scrobbled.
+            self._tracks.clear()
+            return
+
+        for player_id in self._players:
+            player_state = self.hass.states.get(player_id)
+            if player_state is None:
+                self._tracks.pop(player_id, None)
+            else:
+                self.hass.async_create_task(
+                    self._async_evaluate(player_id, player_state)
+                )
 
     async def _async_tick(self, _now: datetime) -> None:
         """Check every player for progress and due scrobbles."""
@@ -157,8 +227,13 @@ class ListenBrainzScrobbler:
 
     async def _async_evaluate(self, entity_id: str, state: State) -> None:
         """Update the tracked track for one player and scrobble when due."""
-        now = time.time()
         track = self._tracks.get(entity_id)
+
+        if not self._conditions_met():
+            self._tracks.pop(entity_id, None)
+            return
+
+        now = time.time()
 
         if state.state != STATE_PLAYING:
             if track is not None:
@@ -298,6 +373,16 @@ class ListenBrainzScrobbler:
 
     async def _async_scrobble(self, track: _Track) -> None:
         """Submit one completed listen."""
+        if track.scrobbled:
+            return
+        if not self._conditions_met():
+            _LOGGER.debug(
+                "Not scrobbling '%s' by '%s': scrobbling conditions not met",
+                track.title,
+                track.artist,
+            )
+            return
+
         # Mark first: an HTTP timeout must not cause the same play to be sent
         # again on the next tick.
         track.scrobbled = True
@@ -323,6 +408,8 @@ class ListenBrainzScrobbler:
     async def _async_send_playing_now(self, track: _Track) -> None:
         """Send a playing-now update once per track."""
         if not self._now_playing or track.now_playing_sent:
+            return
+        if not self._conditions_met():
             return
         track.now_playing_sent = True
         await self._async_submit(
