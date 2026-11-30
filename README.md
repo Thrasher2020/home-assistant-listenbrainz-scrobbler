@@ -54,6 +54,12 @@ The token is sent as `Authorization: Token <token>`; it must match the
 - **Radio / streams** (`media_duration` 0 or unknown, or a `...://radio/...`
   content id) have no reliable duration, so they are scrobbled after the
   configured radio time (default 30 seconds) of continuous playback.
+- **Scrobbling conditions** (optional): select `person`, `switch` or
+  `input_boolean` entities. Scrobbling and now-playing updates are only sent
+  while every selected entity is positive: a person must be `home`, a switch or
+  input boolean must be `on`. Leave empty to always scrobble. While a condition
+  is blocked, pending plays are discarded so nothing accrued during that time is
+  submitted later.
 - **Now playing** is sent once per track when enabled.
 - **Year cleanup** applies only to radio: a trailing `(89)` or `(1989)` is
   removed, so `Lonely (89)` is submitted as `Lonely`.
