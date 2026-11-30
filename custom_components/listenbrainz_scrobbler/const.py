@@ -2,11 +2,12 @@
 
 DOMAIN = "listenbrainz_scrobbler"
 NAME = "ListenBrainz Scrobbler"
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 
 CONF_URL = "url"
 CONF_TOKEN = "token"
 CONF_PLAYERS = "players"
+CONF_CHECK_ENTITIES = "check_entities"
 CONF_SCROBBLE_PERCENT = "scrobble_percent"
 CONF_RADIO_MIN_SECONDS = "radio_min_seconds"
 CONF_NOW_PLAYING = "now_playing"
