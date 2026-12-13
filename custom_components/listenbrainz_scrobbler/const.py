@@ -21,5 +21,7 @@ DEFAULT_NOW_PLAYING = True
 DEFAULT_STRIP_YEAR = True
 
 TICK_SECONDS = 10
+# Counted seconds of play before a backwards position jump means a restart.
+RESTART_MIN_PLAYED = 20
 SUBMIT_TIMEOUT = 10
 SUBMISSION_CLIENT = "Home Assistant ListenBrainz Scrobbler"

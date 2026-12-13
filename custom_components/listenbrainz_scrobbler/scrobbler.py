@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_SCROBBLE_PERCENT,
     DEFAULT_SCROBBLE_SECONDS,
     DEFAULT_STRIP_YEAR,
+    RESTART_MIN_PLAYED,
     SUBMIT_TIMEOUT,
     SUBMISSION_CLIENT,
     TICK_SECONDS,
@@ -317,9 +318,12 @@ class ListenBrainzScrobbler:
         if track.is_radio and not radio:
             track.is_radio = False
         if not track.is_radio:
-            if track.album is None and raw_album is not None:
+            # Some players (WiiM) send a new track's title a moment before its
+            # album and duration, so the first values seen can still be the
+            # previous track's. Always keep the latest.
+            if raw_album is not None:
                 track.album = raw_album
-            if track.duration is None and duration is not None:
+            if duration is not None:
                 track.duration = duration
 
         await self._async_maybe_scrobble(track)
@@ -344,31 +348,39 @@ class ListenBrainzScrobbler:
         if track.is_radio:
             if track.played >= self._radio_min_seconds:
                 await self._async_scrobble(track)
-            return
+        else:
+            await self._async_maybe_scrobble(track)
 
-        await self._async_maybe_scrobble(track)
+        if not track.scrobbled:
+            _LOGGER.debug(
+                "Not scrobbled '%s' by '%s': heard %.0fs of the %.0fs needed",
+                track.title,
+                track.artist,
+                track.played,
+                self._threshold(track) or 0,
+            )
+
+    def _threshold(self, track: _Track) -> float | None:
+        """Seconds of listening that make a play count, or None if unknown."""
+        if track.is_radio:
+            return self._radio_min_seconds
+        if not track.duration:
+            return None
+        return min(
+            track.duration * self._scrobble_percent / 100,
+            DEFAULT_SCROBBLE_SECONDS,
+        )
 
     async def _async_maybe_scrobble(self, track: _Track) -> None:
         """Scrobble the track if its listening threshold has been reached."""
         if track.scrobbled:
             return
 
-        if track.is_radio:
-            if track.played >= self._radio_min_seconds:
-                await self._async_scrobble(track)
-            return
-
-        if not track.duration:
-            return
-
-        threshold = min(
-            track.duration * self._scrobble_percent / 100,
-            DEFAULT_SCROBBLE_SECONDS,
-        )
-        listened = track.last_position
-        if listened is None:
-            listened = track.played
-        if listened >= threshold:
+        # Counted listening time only, never the player's reported position:
+        # a position can be stale or stuck (WiiM), and a seek forward isn't
+        # listening.
+        threshold = self._threshold(track)
+        if threshold is not None and track.played >= threshold:
             await self._async_scrobble(track)
 
     async def _async_scrobble(self, track: _Track) -> None:
@@ -502,7 +514,14 @@ def _current_position(state: State) -> float | None:
 
 
 def _restarted(track: _Track, position: float | None) -> bool:
-    """Return True when the same track has restarted from the beginning."""
+    """Return True when the same track has restarted from the beginning.
+
+    Needs RESTART_MIN_PLAYED seconds of counted play first: in a track's first
+    moments the position can still be the previous track's, and the real one
+    arriving is not a restart.
+    """
     if position is None or track.last_position is None:
+        return False
+    if track.played < RESTART_MIN_PLAYED:
         return False
     return position + 10 < track.last_position and track.last_position > 20

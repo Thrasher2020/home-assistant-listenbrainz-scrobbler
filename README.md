@@ -50,7 +50,17 @@ The token is sent as `Authorization: Token <token>`; it must match the
 ## Behaviour
 
 - **Tracks with a known duration** are scrobbled at the configured percentage
-  (default 50%), or after 4 minutes, whichever comes first.
+  (default 50%), or after 4 minutes, whichever comes first. What counts is the
+  time the integration has seen the track playing, not the player's reported
+  position, which some players (WiiM) leave stale or stuck; a seek forward
+  isn't listening.
+- **Track changes**: some players send a new track's title a moment before its
+  duration, album and position. The latest duration and album are always used,
+  and a backwards position jump only counts as a restart after 20 seconds of
+  play, so a change never scrobbles a track twice or measures it against the
+  previous track's length.
+- **Debug logging** says why a finished track wasn't scrobbled (heard N
+  seconds of the M needed).
 - **Radio / streams** (`media_duration` 0 or unknown, or a `...://radio/...`
   content id) have no reliable duration, so they are scrobbled after the
   configured radio time (default 30 seconds) of continuous playback.
