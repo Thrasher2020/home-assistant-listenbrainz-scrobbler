@@ -154,13 +154,26 @@ async def test_radio_paradise_on_a_wiim(monkeypatch):
     brk = dict(album=None, artist="Commercial-free")
     await r.show("Listener-supported", 351, state="buffering", **brk)
     await r.show("Listener-supported", 4, **brk)
-    r.now += 5
+    r.now += 4
+    await r.show("Listener-supported", 4, **brk)  # a 10s tick landing in the break
+    r.now += 1
     hs = dict(album="Chills & Fever", artist="Samantha Fish")
     await r.show("Hello Stranger", 4, state="buffering", **hs)
     await r.show("Hello Stranger", 255, **hs)
     await r.play("Hello Stranger", 255, 255, **hs)
     await r.show("Jacaré", 255, state="buffering", album="BREAD", artist="Sofi Tukker")
-    music = [m for m in r.listens() if m["artist_name"] != "Commercial-free"]
+    music = r.listens()
     assert [m["track_name"] for m in music] == ["Hello Stranger"]
     assert music[0]["release_name"] == "Chills & Fever"
     assert music[0]["additional_info"]["duration_ms"] == 255_000
+
+
+@pytest.mark.asyncio
+async def test_a_track_under_30_seconds_is_never_scrobbled(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger=mod.__name__)
+    r = Rig(monkeypatch)
+    await r.show("Interlude", 25)
+    await r.play("Interlude", 25, 30)
+    await r.show("Next", 200)
+    assert r.listens() == []
+    assert "Not scrobbled 'Interlude' by 'Baaba Maal': shorter than 30s" in caplog.text

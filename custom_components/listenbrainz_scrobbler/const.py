@@ -16,6 +16,8 @@ CONF_STRIP_YEAR = "strip_year"
 DEFAULT_SCROBBLE_PERCENT = 50
 # Last.fm's upper bound: scrobble after 4 minutes regardless of track length.
 DEFAULT_SCROBBLE_SECONDS = 240
+# Tracks shorter than this are never scrobbled.
+MIN_TRACK_SECONDS = 30
 DEFAULT_RADIO_MIN_SECONDS = 30
 DEFAULT_NOW_PLAYING = True
 DEFAULT_STRIP_YEAR = True

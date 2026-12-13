@@ -56,9 +56,12 @@ The token is sent as `Authorization: Token <token>`; it must match the
   isn't listening.
 - **Track changes**: some players send a new track's title a moment before its
   duration, album and position. The latest duration and album are always used,
-  and a backwards position jump only counts as a restart after 20 seconds of
-  play, so a change never scrobbles a track twice or measures it against the
-  previous track's length.
+  and a backwards position jump only counts as a restart when the position it
+  jumps from could have been reached by the play actually counted (a player can
+  keep the previous track's position for a while), so a change never scrobbles
+  a track twice or measures it against the previous track's length.
+- **Tracks shorter than 30 seconds** are never scrobbled (station breaks and
+  jingles), the usual scrobbling rule.
 - **Debug logging** says why a finished track wasn't scrobbled (heard N
   seconds of the M needed).
 - **Radio / streams** (`media_duration` 0 or unknown, or a `...://radio/...`
