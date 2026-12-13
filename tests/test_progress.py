@@ -124,3 +124,43 @@ async def test_radio_is_unchanged(monkeypatch):
     await r.play("Reunion", None, 40, album="Radio Paradise", artist="Collective Soul", content_id=stream)
     [listen] = r.listens()
     assert listen["track_name"] == "Reunion" and "release_name" not in listen
+
+
+@pytest.mark.asyncio
+async def test_a_position_that_arrives_late_is_not_a_restart(monkeypatch, caplog):
+    # 13:58 on Billion Dollar Babies: the WiiM kept the previous track's
+    # position for 50s before sending the new one.
+    caplog.set_level(logging.DEBUG, logger=mod.__name__)
+    r = Rig(monkeypatch)
+    await r.show("Hello Hooray", 254, position=0)
+    await r.play("Hello Hooray", 254, 250, position_from=lambda t: t)
+    await r.show("Raped and Freezin'", 254, position=250)
+    await r.show("Raped and Freezin'", 199, position=250)
+    await r.play("Raped and Freezin'", 199, 50, position_from=lambda t: 250 + t)
+    await r.play("Raped and Freezin'", 199, 60, position_from=lambda t: 50 + t)
+    assert [m["track_name"] for m in r.listens()] == ["Hello Hooray", "Raped and Freezin'"]
+    assert caplog.text.count("Tracking 'Raped and Freezin''") == 1
+
+
+@pytest.mark.asyncio
+async def test_radio_paradise_on_a_wiim(monkeypatch):
+    # As the WiiM reported it at 10:01-10:12: every song an ordinary track with
+    # its own album and length, each new title first sent with the previous
+    # song's length, and a 4-second station break between songs.
+    r = Rig(monkeypatch)
+    await r.show("Run", 243, state="buffering", album="Final Straw", artist="Snow Patrol")
+    await r.show("Run", 351, album="Final Straw", artist="Snow Patrol")
+    await r.play("Run", 351, 120, album="Final Straw", artist="Snow Patrol")  # tuned in late
+    brk = dict(album=None, artist="Commercial-free")
+    await r.show("Listener-supported", 351, state="buffering", **brk)
+    await r.show("Listener-supported", 4, **brk)
+    r.now += 5
+    hs = dict(album="Chills & Fever", artist="Samantha Fish")
+    await r.show("Hello Stranger", 4, state="buffering", **hs)
+    await r.show("Hello Stranger", 255, **hs)
+    await r.play("Hello Stranger", 255, 255, **hs)
+    await r.show("Jacaré", 255, state="buffering", album="BREAD", artist="Sofi Tukker")
+    music = [m for m in r.listens() if m["artist_name"] != "Commercial-free"]
+    assert [m["track_name"] for m in music] == ["Hello Stranger"]
+    assert music[0]["release_name"] == "Chills & Fever"
+    assert music[0]["additional_info"]["duration_ms"] == 255_000

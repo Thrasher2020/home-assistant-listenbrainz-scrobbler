@@ -35,6 +35,7 @@ from .const import (
     DEFAULT_SCROBBLE_SECONDS,
     DEFAULT_STRIP_YEAR,
     RESTART_MIN_PLAYED,
+    RESTART_SLACK,
     SUBMIT_TIMEOUT,
     SUBMISSION_CLIENT,
     TICK_SECONDS,
@@ -516,12 +517,15 @@ def _current_position(state: State) -> float | None:
 def _restarted(track: _Track, position: float | None) -> bool:
     """Return True when the same track has restarted from the beginning.
 
-    Needs RESTART_MIN_PLAYED seconds of counted play first: in a track's first
-    moments the position can still be the previous track's, and the real one
-    arriving is not a restart.
+    A player can keep the previous track's position for a while (a WiiM took
+    50s), so the real one arriving looks like a jump back. It only counts as a
+    restart if the position jumped back from could have been reached by the
+    play actually counted, and after RESTART_MIN_PLAYED seconds of it.
     """
     if position is None or track.last_position is None:
         return False
     if track.played < RESTART_MIN_PLAYED:
+        return False
+    if track.last_position > track.played + RESTART_SLACK:
         return False
     return position + 10 < track.last_position and track.last_position > 20
